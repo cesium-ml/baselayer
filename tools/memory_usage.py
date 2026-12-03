@@ -18,18 +18,61 @@ SUPERVISORD_CFG = "baselayer/conf/supervisor/supervisor.conf"
 ZYGOTE_PIDS = "run/zygote"
 
 
-def service_pids(config=SUPERVISORD_CFG):
-    """Return {service name: pid} for supervisord and each running service."""
+def _supervisor(config):
     options = ClientOptions()
     options.realize(["-c", config])
-    supervisor = options.getServerProxy().supervisor
+    return options.getServerProxy().supervisor
 
+
+def _name(process_info):
+    group, name = process_info["group"], process_info["name"]
+    return name if group == name else f"{group}:{name}"
+
+
+def service_pids(config=SUPERVISORD_CFG):
+    """Return {service name: pid} for supervisord and each running service."""
+    supervisor = _supervisor(config)
     pids = {"supervisord": supervisor.getPID()}
     for p in supervisor.getAllProcessInfo():
         if p["pid"]:
-            name = p["name"] if p["group"] == p["name"] else f"{p['group']}:{p['name']}"
-            pids[name] = p["pid"]
+            pids[_name(p)] = p["pid"]
     return pids
+
+
+def service_info(config=SUPERVISORD_CFG):
+    """Return the state and memory use of each supervisor service, by name.
+
+    `pid` is the pid of the forked service, not of its launcher. `memory` is
+    the number to show for a service: all of the zygote (RSS), what a forked
+    service adds to the zygote (USS), and all of any other service (PSS, or
+    RSS where PSS cannot be read).
+    """
+    services = []
+    for p in _supervisor(config).getAllProcessInfo():
+        name, pid = _name(p), p["pid"] or None
+        fork = forked_pid(pid) if pid else None
+        count, rss, pss, uss = service_memory(name, pid) if pid else (0, 0, None, None)
+        if name == "zygote":
+            memory = rss
+        elif fork and uss is not None:
+            memory = uss
+        else:
+            memory = rss if pss is None else pss
+        services.append(
+            {
+                "name": name,
+                "state": p["statename"],
+                "pid": fork or pid,
+                "forked": fork is not None,
+                "uptime": p["now"] - p["start"] if pid else None,
+                "processes": count,
+                "rss": rss,
+                "pss": pss,
+                "uss": uss,
+                "memory": memory,
+            }
+        )
+    return sorted(services, key=lambda s: s["name"])
 
 
 def forked_pid(launcher_pid):

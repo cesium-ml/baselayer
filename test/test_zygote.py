@@ -180,6 +180,45 @@ def test_memory_is_counted_for_the_service_not_the_zygote(zygote, monkeypatch):
     launcher.wait(timeout=30)
 
 
+def test_service_info_shows_the_memory_that_each_service_adds(zygote, monkeypatch):
+    from baselayer.tools import memory_usage
+
+    process, tmp_path, _ = zygote
+    launcher = launch(zygote, SLEEPER)
+    service = int(wait_for_file(tmp_path / "service_pid"))
+    wait_for_file(tmp_path / f"run/zygote/{launcher.pid}.pid")
+    monkeypatch.chdir(tmp_path)
+
+    class Supervisor:
+        def getAllProcessInfo(self):
+            info = {"statename": "RUNNING", "start": 10, "now": 25}
+            return [
+                info | {"group": "zygote", "name": "zygote", "pid": process.pid},
+                info | {"group": "sleeper", "name": "sleeper", "pid": launcher.pid},
+                info | {"group": "alone", "name": "alone", "pid": os.getpid()},
+                info | {"group": "app", "name": "app_1", "pid": 0},
+            ]
+
+    monkeypatch.setattr(memory_usage, "_supervisor", lambda config: Supervisor())
+    info = {s["name"]: s for s in memory_usage.service_info()}
+
+    assert list(info) == ["alone", "app:app_1", "sleeper", "zygote"]
+    assert info["sleeper"]["pid"] == service
+    assert info["sleeper"]["forked"]
+    assert info["sleeper"]["processes"] == 2
+    assert info["sleeper"]["uptime"] == 15
+    if info["sleeper"]["uss"] is not None:
+        assert info["sleeper"]["memory"] == info["sleeper"]["uss"]
+    assert info["zygote"]["memory"] == info["zygote"]["rss"]
+    assert not info["alone"]["forked"]
+    assert info["alone"]["memory"] in (info["alone"]["pss"], info["alone"]["rss"])
+    assert info["app:app_1"]["memory"] == 0
+    assert info["app:app_1"]["uptime"] is None
+
+    launcher.send_signal(signal.SIGTERM)
+    launcher.wait(timeout=30)
+
+
 def test_the_service_stops_when_its_launcher_is_killed(zygote):
     _, tmp_path, _ = zygote
     launcher = launch(zygote, SLEEPER)

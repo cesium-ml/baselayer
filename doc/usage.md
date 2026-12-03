@@ -164,6 +164,53 @@ Also:
 On macOS, baselayer ignores `zygote.services` and starts each service by
 itself, because macOS system libraries can crash in a forked process.
 
+## Service status
+
+`GET /baselayer/services` returns the state and memory use of each
+supervisor service. Only users with the `System admin` ACL can read it.
+`make memory` shows the same memory numbers in a terminal.
+
+```
+{
+  "status": "success",
+  "data": {
+    "services": [
+      {
+        "name": "app:app_0",
+        "state": "RUNNING",
+        "pid": 4127,
+        "forked": true,
+        "uptime": 3600,
+        "processes": 2,
+        "rss": 151912448,
+        "pss": 52183040,
+        "uss": 39256064,
+        "memory": 39256064
+      },
+      ...
+    ]
+  }
+}
+```
+
+- `pid`: the process ID of the service. For a forked service, this is the
+  fork, not the launcher that supervisord shows.
+- `forked`: true if the service is a fork of the zygote.
+- `uptime`: seconds since the service started, or `null` if it is not
+  running.
+- `processes`: the number of processes counted. For a forked service, this
+  is the launcher and the fork.
+- `rss`, `pss`, `uss`: memory in bytes. RSS counts shared pages in each
+  process, PSS divides them among the processes that share them, and USS
+  counts only the pages that no other process uses. `pss` and `uss` are
+  `null` where the system does not supply them, for example PSS on macOS.
+- `memory`: the number to show for the service. For the zygote, it is RSS.
+  For a forked service, it is USS: the memory that the service adds to the
+  zygote. For other services, it is PSS, or RSS if PSS is not available.
+
+Python code can call `baselayer.tools.memory_usage.service_info()` to get
+the same list.
+
 ## Web Application
 
 Baselayer comes with a microservice capable of bundling a web application. A great example of this is given in the [template application](https://github.com/cesium-ml/baselayer_template_app). When building your own application on top of baselayer, you'll need to add your own `static` directory at the root of your project, as well as a `rspack.config.js` file to bundle your application. The `rspack.config.js` from the template application is a good starting point, and will be sufficient for most use cases. Instead of using the very popular [webpack](https://webpack.js.org/), we use [rspack](https://rspack.dev/) as a 1:1 replacement. It covers all the features needed by baselayer, but offers much faster build times in development and production modes. We've noticed a x2 speedup on average when building a complex & heavy web app such as [SkyPortal](https://github.com/skyportal/skyportal), and at least a x5 speedup when re-building the app in watch mode, which we use to update the web app in real-time when developing.
