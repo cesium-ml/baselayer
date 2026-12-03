@@ -10,6 +10,7 @@ from .handlers import (
     LogoutHandler,
     MainPageHandler,
     ProfileHandler,
+    ServicesHandler,
     SocketAuthTokenHandler,
 )
 
@@ -70,6 +71,7 @@ handlers = SOCIAL_AUTH_ROUTES + [
     (r"/baselayer/health", HealthHandler),
     (r"/baselayer/socket_auth_token", SocketAuthTokenHandler),
     (r"/baselayer/profile", ProfileHandler),
+    (r"/baselayer/services", ServicesHandler),
     (r"/baselayer/logout", LogoutHandler),
     (r"/()", MainPageHandler),
     (r"/static/(.*)", tornado.web.StaticFileHandler, {"path": "static/"}),
