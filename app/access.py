@@ -103,6 +103,7 @@ def auth_or_token(method):
         async def wrapper(self, *args, **kwargs):
             token_id = _token_id_from_header(self)
             if token_id is None:
+                self.current_user = await self.get_current_user_async()
                 _authorize_user(self)
             else:
                 _authorize_token(self, await _lookup_token_async(self, token_id))
