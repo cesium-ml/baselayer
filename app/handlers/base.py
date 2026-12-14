@@ -20,6 +20,7 @@ from ..models import (
     User,
     VerifiedSession,
     db_engine,
+    new_async_session,
     session_context_id,
 )
 
@@ -71,10 +72,9 @@ class PSABaseHandler(RequestHandler):
         if user is not None:
             return user
 
-        cfg = self.application.cfg
-        if not cfg.get("app.anonymous_access", False):
+        username = self._anonymous_username()
+        if username is None:
             return None
-        username = cfg.get("app.anonymous_user") or "anonymous"
         with db_error_503(self.request.path), DBSession() as session:
             user = session.scalars(
                 sqlalchemy.select(User).where(User.username == username)
@@ -82,12 +82,59 @@ class PSABaseHandler(RequestHandler):
         self.is_anonymous_user = user is not None
         return user
 
-    def _signed_in_user(self):
+    async def get_current_user_async(self):
+        """`get_current_user` without blocking the event loop on the database."""
+        cookie = self._session_cookie()
+        username = self._anonymous_username()
+        if cookie is None and username is None:
+            return None
+        with db_error_503(self.request.path):
+            async with new_async_session() as session:
+                if cookie is not None:
+                    user_id, oauth_uid = cookie
+                    user = (
+                        await session.scalars(
+                            sqlalchemy.select(User).where(User.id == user_id)
+                        )
+                    ).first()
+                    if user is not None:
+                        uids = (
+                            await session.scalars(
+                                sqlalchemy.select(psa.TornadoStorage.user.uid).where(
+                                    psa.TornadoStorage.user.user_id == user.id
+                                )
+                            )
+                        ).all()
+                        if not uids or oauth_uid in uids:
+                            return user
+                if username is None:
+                    return None
+                user = (
+                    await session.scalars(
+                        sqlalchemy.select(User).where(User.username == username)
+                    )
+                ).first()
+        self.is_anonymous_user = user is not None
+        return user
+
+    def _session_cookie(self):
         user_id = self.user_id()
         oauth_uid = self.get_secure_cookie("user_oauth_uid")
         if not user_id or not oauth_uid:
             return None
-        user_id = int(user_id)
+        return int(user_id), oauth_uid.decode("utf-8")
+
+    def _anonymous_username(self):
+        cfg = self.application.cfg
+        if not cfg.get("app.anonymous_access", False):
+            return None
+        return cfg.get("app.anonymous_user") or "anonymous"
+
+    def _signed_in_user(self):
+        cookie = self._session_cookie()
+        if cookie is None:
+            return None
+        user_id, oauth_uid = cookie
 
         with db_error_503(self.request.path), DBSession() as session:
             try:
@@ -102,7 +149,7 @@ class PSABaseHandler(RequestHandler):
                     )
                 ).all()
                 # No SocialAuth entry; probably machine generated user
-                if not uids or oauth_uid.decode("utf-8") in uids:
+                if not uids or oauth_uid in uids:
                     return user
                 return None
             except sqlalchemy.exc.SQLAlchemyError:
