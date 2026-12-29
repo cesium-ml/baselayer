@@ -39,7 +39,7 @@ def _token_select_stmt(token_id):
     )
 
 
-def _token_id_from_header(handler):
+def token_id_from_header(handler):
     header = handler.request.headers.get("Authorization") or ""
     if not header.startswith("token "):
         return None
@@ -101,9 +101,8 @@ def auth_or_token(method):
 
         @functools.wraps(method)
         async def wrapper(self, *args, **kwargs):
-            token_id = _token_id_from_header(self)
+            token_id = token_id_from_header(self)
             if token_id is None:
-                self.current_user = await self.get_current_user_async()
                 _authorize_user(self)
             else:
                 _authorize_token(self, await _lookup_token_async(self, token_id))
@@ -112,7 +111,7 @@ def auth_or_token(method):
 
         @functools.wraps(method)
         def wrapper(self, *args, **kwargs):
-            token_id = _token_id_from_header(self)
+            token_id = token_id_from_header(self)
             if token_id is None:
                 _authorize_user(self)
             else:

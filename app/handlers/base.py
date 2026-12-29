@@ -10,7 +10,7 @@ from tornado.web import HTTPError, RequestHandler
 
 from ...log import make_log
 from .. import psa
-from ..access import db_error_503
+from ..access import db_error_503, token_id_from_header
 from ..env import load_env
 from ..flow import Flow
 from ..json_util import to_json
@@ -240,7 +240,7 @@ class BaseHandler(PSABaseHandler):
             session.user_or_token = await session.merge(self.current_user, load=False)
             yield session
 
-    def prepare(self):
+    async def prepare(self):
         self.cfg = self.application.cfg
         self.flow = Flow()
         session_context_id.set(uuid.uuid4().hex)
@@ -263,7 +263,11 @@ class BaseHandler(PSABaseHandler):
             log("Error connecting to database, sleeping for a while")
             time.sleep(5)
 
-        return super().prepare()
+        super().prepare()
+
+        if token_id_from_header(self) is None:
+            # Tornado's own lookup blocks every other request on the database.
+            self.current_user = await self.get_current_user_async()
 
     def push(self, action, payload={}):
         """Broadcast a message to current frontend user.
